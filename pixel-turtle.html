@@ -1,0 +1,763 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Пиксель → полигон для turtle.register_shape</title>
+<style>
+  body { font-family: monospace; background: #1e1e1e; color: #ddd; padding: 20px; }
+  h1 { font-size: 18px; margin: 0 0 6px; color: #eee; }
+  .hint { color: #888; margin: 0 0 16px; max-width: 900px; }
+  .hint code { color: #0f0; }
+  .wrap { display: flex; gap: 20px; flex-wrap: wrap; align-items: flex-start; }
+  .panel { display: flex; flex-direction: column; gap: 10px; background: #262626; border: 1px solid #555; padding: 12px; }
+  canvas { background: #fff; cursor: crosshair; border: 2px solid #555; image-rendering: pixelated; }
+  #preview { width: 400px; height: 300px; }   // окно предпросмотра фиксированное: 400x300
+  button { padding: 8px 12px; font-family: monospace; background: #333; color: #ddd; border: 1px solid #555; cursor: pointer; }
+  button:hover { background: #444; }
+  button.active { background: #2a6; color: #fff; border-color: #2a6; }
+  button:disabled { opacity: .45; cursor: default; background: #333; color: #888; }
+  input { padding: 8px 12px; font-family: monospace; background: #333; color: #ddd; border: 1px solid #555; }
+  input[type=number] { width: 60px; }
+  input[type=checkbox], input[type=radio] { width: auto; padding: 0; accent-color: #2a6; }
+  label { display: flex; align-items: center; gap: 8px; }
+  .tools { display: flex; gap: 6px; flex-wrap: wrap; }
+  .caption { font-size: 12px; color: #888; }
+  textarea { width: 460px; height: 320px; font-family: monospace; background: #111; color: #0f0; border: 1px solid #555; padding: 8px; }
+  .paste { height: 90px; color: #ddd; }
+  .paste::placeholder { color: #666; }
+  #stats { font-size: 12px; color: #0f0; }
+</style>
+</head>
+<body>
+<h1>🐢 Пиксельная монохромная картинка → координаты вершин полигона для turtle</h1>
+<p class="hint">✏️ Карандаш — закрасить пиксель (перетаскивание рисует), 🧽 Ластик — стереть (правая кнопка мыши или Shift тоже стирают), 🪣 Заливка области — клик по клетке заполняет связную область. Контур обводится по внешним сторонам закрашенных клеток; незакрашенные «дыры» внутри фигуры попадают в тот же полигон и остаются пустыми. Вершины каждой формы задаются относительно её центра, так что центр картинки — в (0,0). Отмена — ↩️ или Ctrl+Z (буфер на 10 шагов, возврат — ↪️ / Ctrl+Shift+Z). Импорт контура — 📥: скопируйте Python-код с shapes в буфер обмена и нажмите кнопку (или вставьте код в поле ниже). С 🧲 контур вбивается в пиксели сетки по её центру и становится редактируемым (дыры внутри него остаются пустыми, отмена — Ctrl+Z), 📍 рисует его контур и точки на холсте; без 🧲 контур попадает в вывод как отдельная форма. Код ниже вставляется в Python и рисует картинку через <code>turtle.register_shape</code>.</p>
+
+<div class="wrap">
+  <div class="panel">
+    <label>Сетка W: <input id="w" type="number" min="1" max="64" value="16"></label>
+    <label>Сетка H: <input id="h" type="number" min="1" max="64" value="12"></label>
+    <label>Масштаб: <input id="scale" type="number" min="1" max="40" value="10"></label>
+
+    <div class="tools">
+      <button id="toolPaint" class="active">✏️ Карандаш</button>
+      <button id="toolErase">🧽 Ластик</button>
+      <button id="toolFill">🪣 Заливка области</button>
+    </div>
+    <div class="tools">
+      <button id="undo" disabled>↩️ Отменить (Ctrl+Z)</button>
+      <button id="redo" disabled>↪️ Вернуть (Ctrl+Shift+Z)</button>
+    </div>
+    <div class="tools">
+      <button id="fillAll">🔲 Заполнить всё</button>
+      <button id="invert">🔁 Инвертировать</button>
+      <button id="clear">🗑️ Очистить</button>
+    </div>
+
+    <div class="tools">
+      <button id="import">📥 Импорт контура из буфера обмена</button>
+      <button id="clearImported">✂️ Убрать импортированные</button>
+    </div>
+    <textarea id="paste" class="paste" placeholder="📋 сюда можно вставить Python-код с контурами: shapes = [...], polygon = [...], register_shape(...), ((x, y), ...)"></textarea>
+    <label><input id="rasterize" type="checkbox" checked> 🧲 вставить контур как пиксели (редактируемо, отменяется Ctrl+Z)</label>
+    <label><input id="markers" type="checkbox" checked> 📍 показывать точки импортированных контуров на холсте</label>
+
+    <label><input id="closed" type="checkbox" checked> 🔚 замкнуть контур (первая точка = последняя)</label>
+    <label><input id="simplify" type="checkbox" checked> 📐 убрать коллинеарные вершины</label>
+    <label><input id="reverseHoles" type="checkbox"> 🕳️ развернуть внутренние контуры (если дыра всё же залилась)</label>
+    <label><input id="fit" type="checkbox"> 🖼️ вписать в окно (setworldcoordinates, 1 пиксель = 1 единица)</label>
+
+    <label><input id="mode" type="radio" name="mode" value="per-shape" checked> 🧩 каждая фигура — своя форма (контур + дыры)</label>
+    <label><input id="modeAll" type="radio" name="mode" value="single"> 🪢 все контуры в одной форме</label>
+
+    <div class="tools">
+      <button id="copy">📋 Скопировать Python</button>
+      <button id="download">⬇️ Скачать .py</button>
+    </div>
+    <div id="stats"></div>
+  </div>
+
+  <div class="panel">
+    <div class="caption">🎨 Холст — рисуйте мышью</div>
+    <canvas id="grid"></canvas>
+  </div>
+
+  <div class="panel">
+    <div class="caption">👁️ Предпросмотр полигона (заливка + контур)</div>
+    <canvas id="preview"></canvas>
+  </div>
+
+  <div class="panel">
+    <div class="caption">🐍 Python — обновляется автоматически</div>
+    <textarea id="out" readonly></textarea>
+  </div>
+</div>
+
+<script>
+"use strict";
+
+const gridCanvas = document.getElementById("grid");
+const previewCanvas = document.getElementById("preview");
+const outEl = document.getElementById("out");
+const statsEl = document.getElementById("stats");
+const CANVAS_PX = 400;   // как в образце: холст ~400px, клетка = 400 / max(W,H)
+let cellPx = 25;
+
+let W = 16, H = 12;
+let cells = new Uint8Array(W * H);
+let tool = "paint";
+
+// импортированные контуры (из буфера обмена), координаты — как в исходном .py, ось Y вверх
+let imported = [];
+
+// ---------- история шагов (буфер на 10 шагов) ----------
+const MAX_STEPS = 10;
+let undoStack = [];   // снимки {w, h, cells} — состояния ДО изменения
+let redoStack = [];   // снимки, которые можно вернуть
+
+const snap = () => ({
+  w: W, h: H, cells: Uint8Array.from(cells),
+  imports: imported.map(i => ({ pts: i.pts.slice(), pos: i.pos, pixels: !!i.pixels, gridPts: (i.gridPts || []).slice() }))
+});
+function pushSnapshot() {
+  undoStack.push(snap());
+  if (undoStack.length > MAX_STEPS) undoStack.shift();
+  redoStack = [];
+  updateHistoryButtons();
+}
+function restore(s) {
+  W = s.w; H = s.h;
+  cells = Uint8Array.from(s.cells);
+  imported = s.imports.map(i => ({ pts: i.pts.slice(), pos: i.pos, pixels: i.pixels, gridPts: (i.gridPts || []).slice() }));
+  document.getElementById("w").value = W;
+  document.getElementById("h").value = H;
+  refresh();
+}
+function undo() {
+  if (!undoStack.length) return;
+  redoStack.push(snap());
+  if (redoStack.length > MAX_STEPS) redoStack.shift();
+  restore(undoStack.pop());
+  updateHistoryButtons();
+}
+function redo() {
+  if (!redoStack.length) return;
+  undoStack.push(snap());
+  if (undoStack.length > MAX_STEPS) undoStack.shift();
+  restore(redoStack.pop());
+  updateHistoryButtons();
+}
+function updateHistoryButtons() {
+  const u = document.getElementById("undo");
+  const r = document.getElementById("redo");
+  if (u) u.disabled = undoStack.length === 0;
+  if (r) r.disabled = redoStack.length === 0;
+}
+
+// ---------- импорт контуров из Python-кода ----------
+// Разбира вложенные () и [] в дерево групп чисел (строки и имена игнорируются).
+function parseGroups(text) {
+  const root = { nums: [], subs: [] };
+  const stack = [root];
+  let num = "", hasNum = false, inString = false;
+  const flush = () => {
+    if (hasNum) {
+      const v = Number(num);
+      if (Number.isFinite(v)) stack[stack.length - 1].nums.push(v);
+      num = ""; hasNum = false;
+    }
+  };
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === '"' || ch === "'") { flush(); inString = !inString; continue; }
+    if (inString) continue;
+    if (ch === "(" || ch === "[") { flush(); stack.push({ nums: [], subs: [] }); continue; }
+    if (ch === ")" || ch === "]") { flush(); const g = stack.pop(); if (stack.length) stack[stack.length - 1].subs.push(g); continue; }
+    if (ch === ",") { flush(); continue; }
+    if (ch === "-" || ch === "+" || ch === "." || (ch >= "0" && ch <= "9") || ch === "e" || ch === "E") { num += ch; hasNum = true; continue; }
+    if (ch === "x" || ch === "X") { flush(); continue; }   // "rawdata"-маркеры и т.п.
+    if (/[A-Za-z_]/.test(ch)) { flush(); while (i + 1 < text.length && /[A-Za-z_.\d]/.test(text[i + 1])) i++; continue; }
+    flush();
+  }
+  flush();
+  return root;
+}
+
+// контур = группа из >=3 пар координат; плоский список чисел тоже принимается
+const isPairs = g => g.nums.length === 0 && g.subs.length >= 3 && g.subs.every(s => s.nums.length === 2 && s.subs.length === 0);
+const isFlat = g => g.nums.length >= 6 && g.nums.length % 2 === 0 && g.subs.length === 0;
+const toPts = g => g.subs.map(s => ({ x: s.nums[0], y: s.nums[1] }));
+const flatPts = g => {
+  const pts = [];
+  for (let i = 0; i < g.nums.length; i += 2) pts.push({ x: g.nums[i], y: g.nums[i + 1] });
+  return pts;
+};
+
+function collectContours(text) {
+  const root = parseGroups(text);
+  const out = [];
+  const walk = g => {
+    if (isPairs(g)) { out.push({ pts: toPts(g), pos: null }); return; }
+    if (isFlat(g)) { out.push({ pts: flatPts(g), pos: null }); return; }
+    const contourSubs = g.subs.filter(isPairs);
+    if (contourSubs.length === 1) {
+      const vi = g.subs.indexOf(contourSubs[0]);
+      const posSub = g.subs.find((s, i) => i !== vi && s.nums.length === 2 && s.subs.length === 0);
+      out.push({ pts: toPts(contourSubs[0]), pos: posSub ? { x: posSub.nums[0], y: posSub.nums[1] } : null });
+      for (const s of g.subs) if (s !== contourSubs[0]) walk(s);
+      return;
+    }
+    if (contourSubs.length > 1) {
+      contourSubs.forEach(c => out.push({ pts: toPts(c), pos: null }));
+      for (const s of g.subs) if (!contourSubs.includes(s)) walk(s);
+      return;
+    }
+    for (const s of g.subs) walk(s);
+  };
+  walk(root);
+  return out;
+}
+
+// Вставить контуры из буфера обмена (или из поля для вставки).
+// 🧲 — контур растеризуется в клетки сетки (становится редактируемым рисунком),
+// без 🧲 — остаётся векторной формой и попадает в вывод как отдельная shape.
+// Контур при растеризации центруется по сетке; дыры внутри него остаются пустыми.
+function rasterizeBatch(shifted, scale) {
+  for (let r = 0; r < H; r++) {
+    for (let c = 0; c < W; c++) {
+      const px = (c + 0.5) * scale, py = -(r + 0.5) * scale;
+      let insideLoops = 0;
+      for (const loop of shifted) if (pointInLoop(px, py, loop)) insideLoops++;
+      if (insideLoops % 2 === 1) cells[r * W + c] = 1;
+      else if (insideLoops > 0) cells[r * W + c] = 0;   // дыра: клетка внутри двух контуров -> пусто
+    }
+  }
+}
+
+function importContours(text) {
+  const scale = Number(document.getElementById("scale").value) || 10;
+  const rasterize = document.getElementById("rasterize").checked;
+  const found = collectContours(text);
+  if (!found.length) return 0;
+  pushSnapshot();
+  const centered = found.map(c => {
+    const abs = c.pts.map(p => ({ x: p.x + (c.pos ? c.pos.x : 0), y: p.y + (c.pos ? c.pos.y : 0) }));
+    const minX = Math.min(...abs.map(p => p.x)), maxX = Math.max(...abs.map(p => p.x));
+    const minY = Math.min(...abs.map(p => p.y)), maxY = Math.max(...abs.map(p => p.y));
+    const dx = W * scale / 2 - (minX + maxX) / 2, dy = -H * scale / 2 - (minY + maxY) / 2;
+    return { pts: c.pts, pos: c.pos, pixels: rasterize,
+      shifted: abs.map(p => ({ x: p.x + dx, y: p.y + dy })),
+      gridPts: abs.map(p => ({ c: (p.x + dx) / scale, r: -(p.y + dy) / scale })) };
+  });
+  if (rasterize) rasterizeBatch(centered.map(x => x.shifted), scale);
+  centered.forEach(x => imported.push(x));
+  refresh();
+  return found.length;
+}
+
+// ---------- контуры ----------
+// Направление обхода клетки: (c,r)->(c+1,r)->(c+1,r+1)->(c,r+1) — по часовой в экранных координатах.
+function contourLoops(c, w, h) {
+  const directed = new Set();
+  for (let r = 0; r < h; r++) {
+    for (let col = 0; col < w; col++) {
+      if (!c[r * w + col]) continue;
+      directed.add(col + "," + r + ">" + (col + 1) + "," + r);
+      directed.add((col + 1) + "," + r + ">" + (col + 1) + "," + (r + 1));
+      directed.add((col + 1) + "," + (r + 1) + ">" + col + "," + (r + 1));
+      directed.add(col + "," + (r + 1) + ">" + col + "," + r);
+    }
+  }
+  // общие стороны двух соседних клеток отменяются
+  const remaining = [];
+  for (const k of directed) {
+    const [a, b] = k.split(">");
+    if (directed.has(b + ">" + a)) continue;
+    remaining.push(k);
+  }
+  const adj = new Map();
+  for (const k of remaining) {
+    const a = k.split(">")[0];
+    if (!adj.has(a)) adj.set(a, []);
+    adj.get(a).push(k);
+  }
+  // индекс направления: 0=вправо, 1=вниз, 2=влево, 3=вверх (по часовой в экранных координатах)
+  const dirIdx = (a, b) => {
+    const [ax, ay] = a.split(",").map(Number);
+    const [bx, by] = b.split(",").map(Number);
+    if (bx > ax) return 0;
+    if (by > ay) return 1;
+    if (bx < ax) return 2;
+    return 3;
+  };
+  const used = new Set();
+  const loops = [];
+  for (const k of remaining) {
+    if (used.has(k)) continue;
+    const loop = [];
+    let cur = k;
+    while (cur && !used.has(cur)) {
+      used.add(cur);
+      const [a, b] = cur.split(">");
+      loop.push(a);
+      const list = adj.get(b);
+      if (!list) break;
+      const cands = list.filter(x => !used.has(x));
+      if (cands.length === 0) break;
+      if (cands.length === 1) {
+        cur = cands[0];
+      } else {
+        // в узле (касание по диагонали) выбираем самый «правый» поворот по часовой —
+        // так контуры не самопересекаются и диагонально касающиеся фигуры остаются раздельными
+        const inDir = dirIdx(a, b);
+        const turn = x => (dirIdx(x.split(">")[0], x.split(">")[1]) - inDir + 4) % 4;
+        cur = cands.reduce((best, x) => (turn(x) < turn(best) ? x : best));
+      }
+    }
+    if (loop.length > 1) loops.push(loop.map(p => {
+      const [x, y] = p.split(",").map(Number);
+      return { x, y };
+    }));
+  }
+  return loops;
+}
+
+function shoelace(pts) { // экранные координаты (y вниз)
+  let s = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[i], b = pts[(i + 1) % pts.length];
+    s += a.x * b.y - b.x * a.y;
+  }
+  return s;
+}
+
+function pointInLoop(px, py, loop) {
+  let inside = false;
+  for (let i = 0, j = loop.length - 1; i < loop.length; j = i++) {
+    const a = loop[i], b = loop[j];
+    if ((a.y > py) !== (b.y > py) && px < (b.x - a.x) * (py - a.y) / (b.y - a.y) + a.x) inside = !inside;
+  }
+  return inside;
+}
+
+function classifyHoles(loops) {
+  return loops.map(loop => {
+    const p = loop[0];
+    let depth = 0;
+    for (const other of loops) {
+      if (other === loop) continue;
+      if (pointInLoop(p.x, p.y, other)) depth++;
+    }
+    return { loop, hole: depth % 2 === 1, depth };
+  });
+}
+
+// Группы: одна связная фигура = внешний контур + вложенные контуры (дыры и «острова» внутри дыр).
+// Ориентация контуров при трассировке уже чередует знак, поэтому дыра работает при правиле nonzero
+// (так заполняет Tk/turtle) и при even-odd.
+function groupShapes(info) {
+  const containersOf = i => info
+    .map((o, j) => (j !== i && pointInLoop(info[i].loop[0].x, info[i].loop[0].y, o.loop)) ? j : -1)
+    .filter(j => j >= 0);
+  const leaders = info.map((o, i) => containersOf(i).length === 0 ? i : -1).filter(i => i >= 0);
+  const groups = leaders.map(L => ({ leader: L, members: [] }));
+  info.forEach((item, i) => {
+    const cs = containersOf(i);
+    const g = cs.length ? groups.find(g => cs.includes(g.leader)) : groups.find(g => g.leader === i);
+    if (g) g.members.push(i);
+  });
+  return groups.map(g => ({
+    loops: g.members.slice().sort((a, b) => info[a].depth - info[b].depth).map(i => info[i])
+  }));
+}
+
+function simplifyLoop(pts) {
+  const out = [];
+  for (let i = 0; i < pts.length; i++) {
+    const a = out[out.length - 1];
+    const b = pts[i];
+    if (a && a.x === b.x && a.y === b.y) continue;
+    out.push(b);
+  }
+  if (out.length < 3) return out;
+  const res = [];
+  for (let i = 0; i < out.length; i++) {
+    const prev = out[(i - 1 + out.length) % out.length];
+    const cur = out[i];
+    const nxt = out[(i + 1) % out.length];
+    const collinear = (cur.x - prev.x) * (nxt.y - cur.y) === (cur.y - prev.y) * (nxt.x - cur.x);
+    if (!collinear) res.push(cur);
+  }
+  return res.length >= 3 ? res : out;
+}
+
+function fmt(n) {
+  return Number.isInteger(n) ? String(n) : String(Math.round(n * 1000) / 1000);
+}
+
+// ---------- генерация Python ----------
+function buildPython() {
+  const fit = document.getElementById("fit").checked;
+  const scale = fit ? 1 : (Number(document.getElementById("scale").value) || 10);
+  const closed = document.getElementById("closed").checked;
+  const simplifyOn = document.getElementById("simplify").checked;
+  const reverseHoles = document.getElementById("reverseHoles").checked;
+  const single = document.getElementById("modeAll").checked;
+
+  const info = classifyHoles(contourLoops(cells, W, H));
+  const groups = groupShapes(info);
+
+  const tupleOf = pts => "(" + pts.map(p => "(" + fmt(p.x) + ", " + fmt(p.y) + ")").join(", ") + ")";
+  const bbox = pts => {
+    const xs = pts.map(p => p.x), ys = pts.map(p => p.y);
+    return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+  };
+  // register_shape принимает кортеж пар координат ((x, y), ...) — других форматов полигона в turtle нет
+  const shapeArg = pts => tupleOf(pts);
+
+  const loopPts = item => {
+    let pts = item.loop.map(p => ({ x: p.x * scale, y: -p.y * scale })); // turtle: ось Y вверх
+    if (simplifyOn) pts = simplifyLoop(pts);
+    if (item.hole && reverseHoles) pts = pts.reverse();
+    if (closed && pts.length) pts.push({ x: pts[0].x, y: pts[0].y });
+    return pts;
+  };
+  const shapePoints = items => {
+    let pts = [];
+    for (const it of items) pts = pts.concat(loopPts(it));
+    return pts;
+  };
+  const centerOf = pts => {
+    const b = bbox(pts);
+    return [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2];
+  };
+  const shift = (pts, c) => pts.map(p => ({ x: p.x - c[0], y: p.y - c[1] }));
+
+  const allPts = shapePoints(info);
+  // векторные импорты (не растеризованные) — координаты в абсолютных единицах (Y вверх)
+  const vectorImports = imported.filter(c => !c.pixels);
+  const rasterizedCount = imported.length - vectorImports.length;
+  const importedAbs = vectorImports.flatMap(c => c.pts.map(p => ({ x: p.x + (c.pos ? c.pos.x : 0), y: p.y + (c.pos ? c.pos.y : 0) })));
+  const contentBox = [...allPts, ...importedAbs].length ? bbox([...allPts, ...importedAbs]) : null;
+  const contentCenter = allPts.length
+    ? [(Math.min(...allPts.map(p => p.x)) + Math.max(...allPts.map(p => p.x))) / 2,
+       (Math.min(...allPts.map(p => p.y)) + Math.max(...allPts.map(p => p.y))) / 2]
+    : [0, 0];
+
+  const lines = [];
+  lines.push("# Сгенерировано pixel-turtle.html");
+  lines.push("# Монохромная сетка " + W + "x" + H + "; 1 пиксель = " + scale + " единиц turtle.");
+  lines.push("# Пиксель (col,row) -> вершина (col*scale, -row*scale); ряды идут вниз, поэтому Y отрицательная.");
+  lines.push("# Центр каждой формы — в начале координат: черепаха в (0,0) рисует фигуру по центру.");
+  lines.push("# Каждая фигура = внешний контур + вложенные контуры в одном списке вершин:");
+  lines.push("# внутренние контуры ориентированы противоположно внешнему, поэтому дыры не заливаются.");
+  lines.push("");
+  lines.push("import turtle");
+  lines.push("");
+  lines.push("screen = turtle.Screen()");
+  lines.push('screen.title("pixel shapes")');
+  lines.push('screen.bgcolor("#ffffff")');
+  lines.push('screen.screensize(400, 300)');
+  lines.push("");
+  if (fit) {
+    const w = contentBox ? contentBox[2] - contentBox[0] : W * scale;
+    const h = contentBox ? contentBox[3] - contentBox[1] : H * scale;
+    lines.push("# 1 пиксель = 1 единица, центр картинки в (0,0): картинка занимает x: -" + fmt(w / 2) + ".." + fmt(w / 2) +
+      ", y: -" + fmt(h / 2) + ".." + fmt(h / 2));
+    lines.push("screen.setworldcoordinates(" + fmt(-w / 2 - 0.5) + ", " + fmt(-h / 2 - 0.5) + ", " + fmt(w / 2 + 0.5) + ", " + fmt(h / 2 + 0.5) + ")");
+    lines.push("");
+  }
+  lines.push("t = turtle.Turtle()");
+  lines.push('t.color("#000000", "#000000")   # цвет контура, цвет заливки');
+  lines.push("t.hideturtle()                  # присвоение формы и goto скрытой черепахе ничего не рисуют");
+  lines.push("");
+  lines.push("# (имя формы, данные формы, позиция для goto) — координаты вершин относительно центра формы");
+  lines.push("shapes = [");
+
+  if (single) {
+    const pts = shift(allPts, contentCenter);
+    lines.push("    # одна форма: все контуры сетки, координаты относительно центра картинки");
+    lines.push('    ("pixel", ' + shapeArg(pts) + ", (0, 0)),");
+  } else {
+    groups.forEach((g, i) => {
+      const pts = shapePoints(g.loops);
+      const c = centerOf(pts);
+      const holes = g.loops.filter(x => x.hole).length;
+      lines.push("    # фигура " + i + ": " + g.loops.length + " контур(ов)" + (holes ? ", дыр: " + holes : "") +
+        ", вершины относительно её центра, позиция = (" + fmt(c[0] - contentCenter[0]) + ", " + fmt(c[1] - contentCenter[1]) + ")");
+      lines.push('    ("blob_' + i + '", ' + shapeArg(shift(pts, c)) + ", (" + fmt(c[0] - contentCenter[0]) + ", " + fmt(c[1] - contentCenter[1]) + ")),");
+    });
+  }
+  if (vectorImports.length) {
+    lines.push("    # импортировано из буфера обмена: координаты и позиция как в исходном .py");
+    vectorImports.forEach((c, i) => {
+      const pts = c.pos ? c.pts : shift(c.pts, centerOf(c.pts));
+      const pos = c.pos ? [c.pos.x, c.pos.y] : [0, 0];
+      lines.push('    ("imported_' + i + '", ' + shapeArg(pts) + ", (" + fmt(pos[0]) + ", " + fmt(pos[1]) + ")),");
+    });
+  }
+  if (rasterizedCount) {
+    lines.push("# растеризовано из буфера обмена: " + rasterizedCount +
+      " контур(ов) уже вбиты в пиксели сетки и входят в фигуры выше");
+  }
+  lines.push("]");
+  lines.push("");
+  lines.push("for name, shape, pos in shapes:");
+  lines.push("    screen.register_shape(name, shape)");
+  lines.push("    t.shape(name)");
+  lines.push("    t.goto(*pos)");
+  lines.push("    t.stamp()                   # копия формы на холст");
+  lines.push("");
+  lines.push("turtle.done()");
+
+  const shapesShown = (single ? 1 : groups.length) + vectorImports.length;
+  statsEl.textContent = "фигур: " + shapesShown + " (из сетки " + (single ? 1 : groups.length) +
+    ", импортировано вектором " + vectorImports.length +
+    (rasterizedCount ? ", растеризовано " + rasterizedCount : "") + "), контуров: " + info.length +
+    " (дыр: " + info.filter(x => x.hole).length + "), вершин: " +
+    (single ? shapePoints(info).length : groups.reduce((n, g) => n + shapePoints(g.loops).length, 0)) +
+    (vectorImports.length ? " + " + importedAbs.length + " импортированных" : "") +
+    ", шаги: " + undoStack.length + "/" + MAX_STEPS;
+
+  return lines.join("\n");
+}
+
+// ---------- отрисовка ----------
+function computeCell() {
+  cellPx = Math.max(4, Math.floor(CANVAS_PX / Math.max(W, H)));
+}
+
+function drawGrid() {
+  computeCell();
+  gridCanvas.width = W * cellPx;
+  gridCanvas.height = H * cellPx;
+  const g = gridCanvas.getContext("2d");
+  g.clearRect(0, 0, gridCanvas.width, gridCanvas.height);
+  g.fillStyle = "#000";
+  for (let r = 0; r < H; r++) {
+    for (let c = 0; c < W; c++) {
+      if (cells[r * W + c]) g.fillRect(c * cellPx, r * cellPx, cellPx, cellPx);
+    }
+  }
+  g.strokeStyle = "#ddd";
+  for (let c = 0; c <= W; c++) { g.beginPath(); g.moveTo(c * cellPx, 0); g.lineTo(c * cellPx, H * cellPx); g.stroke(); }
+  for (let r = 0; r <= H; r++) { g.beginPath(); g.moveTo(0, r * cellPx); g.lineTo(W * cellPx, r * cellPx); g.stroke(); }
+
+  // точки и контур импортированных контуров поверх сетки
+  if (document.getElementById("markers").checked) {
+    g.strokeStyle = "#f60";
+    g.fillStyle = "#f60";
+    g.lineWidth = 1;
+    for (const imp of imported) {
+      const pts = imp.gridPts || [];
+      g.beginPath();
+      pts.forEach((p, i) => {
+        const x = p.c * cellPx, y = p.r * cellPx;
+        i === 0 ? g.moveTo(x, y) : g.lineTo(x, y);
+      });
+      g.closePath();
+      g.stroke();
+      for (const p of pts) g.fillRect(p.c * cellPx - 2, p.r * cellPx - 2, 4, 4);
+    }
+  }
+}
+
+const PREVIEW_W = 400, PREVIEW_H = 300;   // как screen.screensize(400, 300): холст предпросмотра постоянный
+const PREVIEW_PAD = 6;
+
+// окно предпросмотра: размер всей сетки (он не зависит от того, что нарисовано) + импортированные контуры
+function previewView(importedPaths, scale) {
+  let minX = 0, maxX = W * scale, minY = -H * scale, maxY = 0;
+  for (const pts of importedPaths) {
+    for (const p of pts) {
+      minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x);
+      minY = Math.min(minY, p.y); maxY = Math.max(maxY, p.y);
+    }
+  }
+  const vw = Math.max(maxX - minX, 1), vh = Math.max(maxY - minY, 1);
+  const px = Math.min((PREVIEW_W - 2 * PREVIEW_PAD) / vw, (PREVIEW_H - 2 * PREVIEW_PAD) / vh);
+  return { minX, maxX, minY, maxY, px, cx: (minX + maxX) / 2, cy: (minY + maxY) / 2 };
+}
+
+function drawPreview() {
+  const scale = Number(document.getElementById("scale").value) || 10;
+  const simplifyOn = document.getElementById("simplify").checked;
+
+  const info = classifyHoles(contourLoops(cells, W, H));
+  const pixelPaths = info.map(item => {
+    let pts = item.loop.map(p => ({ x: p.x * scale, y: -p.y * scale }));
+    if (simplifyOn) pts = simplifyLoop(pts);
+    return pts;
+  });
+  // векторные импорты в абсолютных координатах (растеризованные уже стали клетками сетки)
+  const importedPaths = imported.filter(c => !c.pixels)
+    .map(c => c.pts.map(p => ({ x: p.x + (c.pos ? c.pos.x : 0), y: p.y + (c.pos ? c.pos.y : 0) })));
+
+  previewCanvas.width = PREVIEW_W;      // размер холста не меняется при рисовании — окно не дёргается
+  previewCanvas.height = PREVIEW_H;
+  const g = previewCanvas.getContext("2d");
+  g.clearRect(0, 0, PREVIEW_W, PREVIEW_H);
+
+  const view = previewView(importedPaths, scale);
+  const toScreen = p => ({ x: (p.x - view.cx) * view.px + PREVIEW_W / 2, y: (view.cy - p.y) * view.px + PREVIEW_H / 2 });
+  const trace = pts => {
+    g.beginPath();
+    pts.forEach((p, i) => {
+      const s = toScreen(p);
+      i === 0 ? g.moveTo(s.x, s.y) : g.lineTo(s.x, s.y);
+    });
+    g.closePath();
+  };
+
+  g.beginPath();
+  pixelPaths.forEach(trace);
+  g.fillStyle = "#000";
+  g.fill("evenodd");
+  g.strokeStyle = "#c00";
+  g.lineWidth = 1;
+  pixelPaths.forEach(trace);
+  g.stroke();
+
+  if (importedPaths.length) {
+    g.beginPath();
+    importedPaths.forEach(trace);
+    g.fillStyle = "#333";
+    g.fill("evenodd");
+    g.strokeStyle = "#f60";
+    g.lineWidth = 1;
+    importedPaths.forEach(trace);
+    g.stroke();
+  }
+}
+
+function refresh() {
+  drawGrid();
+  drawPreview();
+  outEl.value = buildPython();
+}
+
+// ---------- мышь ----------
+function cellAt(ev) {
+  const rect = gridCanvas.getBoundingClientRect();
+  const x = (ev.clientX - rect.left) * (gridCanvas.width / rect.width);
+  const y = (ev.clientY - rect.top) * (gridCanvas.height / rect.height);
+  const c = Math.floor(x / cellPx);
+  const r = Math.floor(y / cellPx);
+  if (c < 0 || r < 0 || c >= W || r >= H) return null;
+  return { c, r };
+}
+let painting = false;
+let lastCell = null;
+
+// Заливка связной области (как в образце): закрашенная клетка становится пустой и наоборот
+function floodFill(c, r) {
+  const target = cells[r * W + c];
+  const next = target ? 0 : 1;
+  const stack = [[c, r]];
+  while (stack.length) {
+    const [x, y] = stack.pop();
+    if (x < 0 || x >= W || y < 0 || y >= H) continue;
+    const i = y * W + x;
+    if (cells[i] !== target) continue;
+    cells[i] = next;
+    stack.push([x + 1, y], [x - 1, y], [x, y + 1], [x, y - 1]);
+  }
+}
+
+function apply(ev) {
+  const at = cellAt(ev);
+  if (!at) return;
+  const k = at.c + "," + at.r;
+  if (lastCell === k) return;      // одна и та же клетка при перетаскивании — не перерисовываем
+  lastCell = k;
+  if (tool === "fill") {
+    floodFill(at.c, at.r);
+  } else {
+    const erase = tool === "erase" || ev.button === 2 || ev.shiftKey;
+    cells[at.r * W + at.c] = erase ? 0 : 1;
+  }
+  refresh();
+}
+
+// один шаг истории на одно действие (перетаскивание = один шаг)
+gridCanvas.addEventListener("mousedown", ev => { painting = true; lastCell = null; pushSnapshot(); apply(ev); ev.preventDefault(); });
+gridCanvas.addEventListener("mousemove", ev => { if (painting && tool !== "fill") apply(ev); });
+window.addEventListener("mouseup", () => { painting = false; lastCell = null; });
+gridCanvas.addEventListener("contextmenu", ev => ev.preventDefault());
+gridCanvas.addEventListener("touchstart", ev => { painting = true; lastCell = null; pushSnapshot(); apply(ev.touches[0]); ev.preventDefault(); });
+gridCanvas.addEventListener("touchmove", ev => { if (tool !== "fill") apply(ev.touches[0]); ev.preventDefault(); });
+gridCanvas.addEventListener("touchend", () => { painting = false; lastCell = null; });
+
+// ---------- кнопки ----------
+function setTool(name) {
+  tool = name;
+  document.getElementById("toolPaint").classList.toggle("active", name === "paint");
+  document.getElementById("toolErase").classList.toggle("active", name === "erase");
+  document.getElementById("toolFill").classList.toggle("active", name === "fill");
+}
+document.getElementById("toolPaint").onclick = () => setTool("paint");
+document.getElementById("toolErase").onclick = () => setTool("erase");
+document.getElementById("toolFill").onclick = () => setTool("fill");
+document.getElementById("undo").onclick = undo;
+document.getElementById("redo").onclick = redo;
+document.getElementById("fillAll").onclick = () => { pushSnapshot(); cells.fill(1); refresh(); };
+document.getElementById("clear").onclick = () => { pushSnapshot(); cells.fill(0); refresh(); };
+document.getElementById("invert").onclick = () => { pushSnapshot(); for (let i = 0; i < cells.length; i++) cells[i] = cells[i] ? 0 : 1; refresh(); };
+document.getElementById("clearImported").onclick = () => { imported = []; refresh(); };
+
+// импорт контуров: из поля для вставки (если есть текст) или прямо из буфера обмена
+async function doImport() {
+  const pasteEl = document.getElementById("paste");
+  let text = pasteEl.value.trim();
+  if (!text) {
+    try { text = (await navigator.clipboard.readText()).trim(); }
+    catch { text = ""; }
+  }
+  if (!text) { alert("Нечего вставлять: буфер обмена пуст и поле для вставки не заполнено."); return; }
+  const n = importContours(text);
+  if (!n) alert("В тексте не найдено ни одного контура (нужно минимум 3 пары координат, например ((x, y), (x, y), (x, y))).");
+  else { pasteEl.value = ""; refresh(); }
+}
+document.getElementById("import").onclick = () => { doImport(); };
+
+document.getElementById("w").oninput = resize;
+document.getElementById("h").oninput = resize;
+function resize() {
+  pushSnapshot();
+  W = Math.min(64, Math.max(1, Number(document.getElementById("w").value) || 1));
+  H = Math.min(64, Math.max(1, Number(document.getElementById("h").value) || 1));
+  cells = new Uint8Array(W * H);
+  refresh();
+}
+for (const id of ["scale", "closed", "simplify", "reverseHoles", "fit"]) {
+  document.getElementById(id).addEventListener("change", refresh);
+}
+document.querySelectorAll('input[name="mode"]').forEach(r => r.addEventListener("change", refresh));
+
+// Ctrl+Z — отменить, Ctrl+Shift+Z или Ctrl+Y — вернуть
+document.addEventListener("keydown", ev => {
+  const t = ev.target;
+  if (t && (t.tagName === "TEXTAREA" ||
+      (t.tagName === "INPUT" && t.type !== "checkbox" && t.type !== "radio"))) return;
+  const key = ev.key.toLowerCase();
+  if (ev.ctrlKey && key === "z") { ev.preventDefault(); if (ev.shiftKey) redo(); else undo(); }
+  else if (ev.ctrlKey && key === "y") { ev.preventDefault(); redo(); }
+});
+
+document.getElementById("copy").onclick = async () => {
+  try { await navigator.clipboard.writeText(outEl.value); }
+  catch { outEl.select(); document.execCommand("copy"); }
+};
+document.getElementById("download").onclick = () => {
+  const blob = new Blob([outEl.value], { type: "text/plain;charset=utf-8" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "pixel_shapes.py";
+  a.click();
+  URL.revokeObjectURL(a.href);
+};
+
+updateHistoryButtons();
+refresh();
+</script>
+</body>
+</html>
